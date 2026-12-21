@@ -136,6 +136,36 @@
   }
 
   /**
+   * 各折 ROC 曲线在公共 FPR 网格上求平均
+   * 不同折的决策函数尺度不同，把各折决策值直接合并后画 ROC 是不严谨的，
+   * 正确做法是先按折画 ROC，再对 TPR 取平均（对应"各折 AUC 均值"这一指标）
+   */
+  function meanRoc(curves, steps) {
+    const m = steps || 200;
+    const grid = [];
+    for (let i = 0; i <= m; i++) grid.push(i / m);
+    const sumTpr = new Float64Array(grid.length);
+    curves.forEach(function (pts) {
+      let j = 0;
+      for (let i = 0; i < grid.length; i++) {
+        const f = grid[i];
+        while (j + 1 < pts.length && pts[j + 1].fpr <= f) j++;
+        let tpr = pts[j].tpr;
+        if (j + 1 < pts.length && pts[j + 1].fpr > pts[j].fpr) {
+          const w = (f - pts[j].fpr) / (pts[j + 1].fpr - pts[j].fpr);
+          tpr = pts[j].tpr + w * (pts[j + 1].tpr - pts[j].tpr);
+        }
+        sumTpr[i] += tpr;
+      }
+    });
+    const out = [];
+    for (let i = 0; i < grid.length; i++) {
+      out.push({ fpr: grid[i], tpr: sumTpr[i] / Math.max(1, curves.length) });
+    }
+    return out;
+  }
+
+  /**
    * 分层交叉验证 + 最终模型训练
    * @param {number[][]} X
    * @param {number[]} y
@@ -212,15 +242,25 @@
     let aucMean = null, roc = null, pooledAuc = null;
     if (!finalModel.multiclass) {
       const positives = classes[1];
-      const aucs = foldResults.filter(function (r) { return !r.model.multiclass; }).map(function (r) {
+      const foldCurves = [];
+      foldResults.filter(function (r) { return !r.model.multiclass; }).forEach(function (r) {
         const scores = scoreAll.filter(function (s) { return s.fold === r.fold - 1; });
-        return auc(scores.map(function (s) { return s.score; }), scores.map(function (s) { return s.y; }), positives);
+        foldCurves.push(rocCurve(scores.map(function (s) { return s.score; }),
+          scores.map(function (s) { return s.y; }), positives));
+      });
+      const aucs = foldCurves.map(function (pts) {
+        let area = 0;
+        for (let i = 1; i < pts.length; i++) {
+          area += (pts[i].fpr - pts[i - 1].fpr) * (pts[i].tpr + pts[i - 1].tpr) / 2;
+        }
+        return area;
       });
       aucMean = aucs.reduce(function (a, b) { return a + b; }, 0) / Math.max(1, aucs.length);
+      // 曲线用各折 ROC 的平均；不再用跨折合并的决策值作图
+      roc = meanRoc(foldCurves);
       const allScores = scoreAll.map(function (s) { return s.score; });
       const allY = scoreAll.map(function (s) { return s.y; });
       pooledAuc = auc(allScores, allY, positives);
-      roc = rocCurve(allScores, allY, positives);
     }
 
     return {
@@ -245,5 +285,5 @@
     };
   }
 
-  EEG.Metrics = { stratifiedFolds, confusionMatrix, report, auc, rocCurve, crossValidate };
+  EEG.Metrics = { stratifiedFolds, confusionMatrix, report, auc, rocCurve, meanRoc, crossValidate };
 })(typeof window !== 'undefined' ? window : globalThis);

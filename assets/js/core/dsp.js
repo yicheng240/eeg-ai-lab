@@ -65,11 +65,13 @@
     const overlap = opts.overlap == null ? 0.5 : opts.overlap;
     let seg = opts.segmentLength || 256;
     if (!(seg > 0)) seg = 256;
-    // 段长取不超过信号长度的最大 2 的幂，且不小于 32
+    // 段长取不超过信号长度的最大 2 的幂，且不小于 16
     let n = Math.min(seg, x.length);
     let p = 1;
     while (p * 2 <= n) p *= 2;
-    const segLen = Math.max(16, Math.min(p, 4096));
+    let segLen = Math.max(16, Math.min(p, 4096));
+    // 段长不得超过信号长度，否则一个完整段都放不下，PSD 会静默返回全 0
+    if (segLen > x.length) segLen = Math.max(4, 2 * Math.floor(x.length / 2));
     const win = hann(segLen);
     let wsum = 0;
     for (let i = 0; i < segLen; i++) wsum += win[i] * win[i];

@@ -21,16 +21,16 @@
 
   function internalGamma(X) {
     const n = X.length, d = X[0].length;
-    let v = 0;
-    for (let j = 0; j < d; j++) {
-      let m = 0;
-      for (let i = 0; i < n; i++) m += X[i][j];
-      m /= n;
-      let s = 0;
-      for (let i = 0; i < n; i++) { const t = X[i][j] - m; s += t * t; }
-      v += s / Math.max(1, n - 1);
+    // 与 sklearn gamma='scale' 完全一致：1 / (n_features * X.var())，
+    // 其中 var 为兼顾所有样本、所有通道的总体方差（ddof=0），而非各特征方差的平均
+    let sum = 0, sumSq = 0;
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < d; j++) { const v = X[i][j]; sum += v; sumSq += v * v; }
     }
-    return 1 / (d * (v || 1));      // 等价 sklearn 的 gamma='scale'
+    const total = n * d;
+    const mu = sum / total;
+    const varr = sumSq / total - mu * mu;
+    return 1 / (d * (varr > 0 ? varr : 1));
   }
 
   function makeKernel(kind, gamma, degree) {

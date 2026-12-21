@@ -251,10 +251,25 @@
       }
     });
     const mode = opts.unitMode || 'auto';
-    if (mode === 'auto') {
-      // EEG 幅值经验尺度：V 级约 1e-5~1e-4，mV 级约 0.01~0.5，µV 级约 1~500
-      if (stats.max > 0 && stats.max < 0.005) { unit = 'V→µV'; channels.forEach(function (ch) { for (let i = 0; i < ch.data.length; i++) ch.data[i] *= 1e6; }); }
-      else if (stats.max >= 0.005 && stats.max < 0.5) { unit = 'mV→µV'; channels.forEach(function (ch) { for (let i = 0; i < ch.data.length; i++) ch.data[i] *= 1e3; }); }
+    if (mode === 'auto' && stats.max > 0) {
+      // 自动识别单位：分别按 V / mV / µV 换算，取换算后幅值最接近典型 EEG 尺度（50 µV）的一种。
+      // 比"max<0.005 判为 V、0.005≤max<0.5 判为 mV"这类固定阈值稳健：
+      // 固定阈值会把 0.004 mV（=4 µV）的低幅数据误判为 V 并放大 1e6 倍。
+      const cands = [{ k: 1e6, label: 'V→µV' }, { k: 1e3, label: 'mV→µV' }, { k: 1, label: 'µV' }];
+      let best = null;
+      cands.forEach(function (c) {
+        const v = stats.max * c.k;
+        if (v < 0.05 || v > 5000) return;                 // 换算后不像 EEG 幅值，排除
+        const dist = Math.abs(Math.log10(v / 50));        // 与典型幅值 50 µV 的对数距离
+        if (!best || dist < best.dist) best = { dist: dist, k: c.k, label: c.label };
+      });
+      if (!best) best = { k: 1, label: 'µV' };            // 都不像时保持原值，避免误放大
+      if (best.k !== 1) {
+        channels.forEach(function (ch) {
+          for (let i = 0; i < ch.data.length; i++) ch.data[i] *= best.k;
+        });
+      }
+      unit = best.label;
     } else if (mode === 'V') { unit = 'V→µV'; channels.forEach(function (ch) { for (let i = 0; i < ch.data.length; i++) ch.data[i] *= 1e6; }); }
     else if (mode === 'mV') { unit = 'mV→µV'; channels.forEach(function (ch) { for (let i = 0; i < ch.data.length; i++) ch.data[i] *= 1e3; }); }
 
@@ -351,11 +366,15 @@
     for (let c = 0; c < ns; c++) {
       const arr = new Float64Array(nRec * nSamp[c]);
       const scale = (physMax[c] - physMin[c]) / ((digMax[c] - digMin[c]) || 1);
+      // EDF 的 physDim 字段给出物理量单位（uV / mV / V），必须据此换算到 µV，
+      // 否则把 mV、V 记录直接当 µV 会把幅值缩小 1e3、1e6 倍
+      const dim = (physDim[c] || '').trim().toLowerCase();
+      const dimFactor = dim === 'mv' ? 1e3 : (dim === 'v' ? 1e6 : 1);
       for (let r = 0; r < nRec; r++) {
         let q = dataOff + r * bytesPerRecord + chanOffset;
         for (let i = 0; i < nSamp[c]; i++) {
           const d = dv.getInt16(q, true);
-          arr[r * nSamp[c] + i] = (d - digMin[c]) * scale + physMin[c];
+          arr[r * nSamp[c] + i] = ((d - digMin[c]) * scale + physMin[c]) * dimFactor;
           q += 2;
         }
       }
@@ -364,7 +383,7 @@
         name: labels[c] || ('CH' + (c + 1)),
         data: arr,
         fs: nSamp[c] / recDur,
-        unit: physDim[c] || '',
+        unit: 'µV',
         prefilter: prefilter[c] || '',
         transducer: transducers[c] || ''
       });
