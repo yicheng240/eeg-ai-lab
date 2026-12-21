@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>EEG·AI 实验平台 | 脑电信号处理与分类</title>
+<meta name="description" content="在线 EEG 脑电数据处理平台：原始读取、滤波去噪、特征提取、SVM 分类、性能评价与结果可视化。" />
+<link rel="stylesheet" href="assets/css/style.css?v=5" />
+</head>
+<body>
+<div class="app">
+  <!-- ================= 左侧步骤栏 ================= -->
+  <aside class="rail">
+    <div class="brand">
+      <canvas id="brandWave" width="58" height="24" style="width:58px;height:24px"></canvas>
+      <div>
+        <strong>EEG·AI</strong>
+        <span>脑电实验平台</span>
+      </div>
+    </div>
+    <nav class="nav" id="stepNav"></nav>
+    <div class="rail-foot">
+      <div class="meter"><div id="progressBar"></div></div>
+      <p id="progressText">0 / 6 完成</p>
+    </div>
+  </aside>
+
+  <!-- ================= 主区域 ================= -->
+  <main class="main">
+    <header class="topbar">
+      <div class="tb-left">
+        <h1>EEG <span>+</span> AI 实验程序</h1>
+        <p>原始读取 · 滤波去噪 · 特征提取 · SVM 分类 · 性能评价 · 结果可视化</p>
+      </div>
+      <div class="tb-right">
+        <div class="chips" id="datasetChips">
+          <span class="chip">未加载数据</span>
+        </div>
+        <button class="btn ghost" id="btnRunAll">一键运行全流程</button>
+        <button class="btn" id="btnExportReport">导出评价报告</button>
+      </div>
+    </header>
+
+    <div class="panels">
+
+      <!-- ========== 1. 数据读取 ========== -->
+      <section class="panel active" id="panel-1">
+        <div class="panel-head">
+          <div>
+            <h2><span class="num">01</span>原始 EEG 数据读取</h2>
+            <p>支持 CSV / TXT / TSV / JSON / EDF 文件，或直接使用内置双条件演示数据</p>
+          </div>
+          <span class="tag mute" id="tagStep1">待运行</span>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3>数据导入 <small>Data Source</small></h3>
+            <div class="drop" id="dropZone">
+              <div class="big">拖拽文件到此处，或点击选择</div>
+              <div class="sub">
+                格式：<code>.csv</code> <code>.txt</code> <code>.tsv</code> <code>.json</code> <code>.edf</code>
+                ｜ 结构：行=采样点，列=通道（可含 <code>time</code> 与 <code>label</code> 列）
+              </div>
+              <input type="file" id="fileInput" accept=".csv,.txt,.tsv,.dat,.json,.edf,.rec" hidden />
+            </div>
+            <div class="fields" style="margin-top:14px">
+              <div class="field">
+                <label>采样率 fs</label>
+                <div class="unit"><input type="number" id="fsInput" value="256" min="1" step="1" /><i>Hz</i></div>
+              </div>
+              <div class="field">
+                <label>幅值单位</label>
+                <select id="unitSelect">
+                  <option value="auto" selected>自动识别</option>
+                  <option value="uV">µV</option>
+                  <option value="mV">mV</option>
+                  <option value="V">V</option>
+                </select>
+              </div>
+            </div>
+            <div class="row" style="margin-top:14px">
+              <button class="btn soft" id="btnDemo">载入演示数据</button>
+              <button class="btn ghost" id="btnExportData" disabled>导出当前数据 CSV</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>数据集概览 <small>Overview</small></h3>
+            <div id="dsStats" class="stats">
+              <div class="stat"><i>采样点</i><b>—</b></div>
+              <div class="stat"><i>通道数</i><b>—</b></div>
+              <div class="stat"><i>时长</i><b>—</b></div>
+              <div class="stat"><i>采样率</i><b>—</b></div>
+            </div>
+            <div style="margin-top:14px">
+              <label style="font-size:11px;letter-spacing:.1em;color:#5f7391;text-transform:uppercase">参与分析的通道</label>
+              <div class="chan-list" id="chanList" style="margin-top:8px">
+                <span class="empty" style="width:100%">请先加载数据</span>
+              </div>
+            </div>
+            <div class="note" id="dsNote" style="margin-top:14px;display:none"></div>
+          </div>
+        </div>
+
+        <div class="card chart-card">
+          <h3>原始信号波形 <small>Raw EEG</small>
+            <button class="btn ghost sm" data-png="chartRaw" data-name="raw-eeg">保存 PNG</button>
+          </h3>
+          <div class="chart-shell tall"><canvas id="chartRaw"></canvas></div>
+          <div class="legend" id="rawLegend"></div>
+        </div>
+
+        <div class="note" style="margin-top:14px">
+          <b>提示：</b>没有现成数据？点击「载入演示数据」，将生成 4 通道、120 秒、含 50Hz 工频干扰的闭眼/睁眼双条件脑电，可完整跑通后续 5 个模块。
+        </div>
+      </section>
+
+      <!-- ========== 2. 滤波去噪 ========== -->
+      <section class="panel" id="panel-2">
+        <div class="panel-head">
+          <div>
+            <h2><span class="num">02</span>脑电信号滤波及去噪</h2>
+            <p>Butterworth 零相位带通 + 50Hz 工频陷波，抑制基线漂移、高频噪声与工频干扰</p>
+          </div>
+          <span class="tag mute" id="tagStep2">待运行</span>
+        </div>
+
+        <div class="card">
+          <h3>滤波参数 <small>Filter Design</small></h3>
+          <div class="fields">
+            <div class="field">
+              <label>高通截止</label>
+              <div class="unit"><input type="number" id="hpInput" value="0.5" min="0" max="50" step="0.1" /><i>Hz</i></div>
+            </div>
+            <div class="field">
+              <label>低通截止</label>
+              <div class="unit"><input type="number" id="lpInput" value="45" min="1" max="128" step="1" /><i>Hz</i></div>
+            </div>
+            <div class="field">
+              <label>滤波器阶数</label>
+              <select id="orderSelect">
+                <option value="2">2 阶（平缓）</option>
+                <option value="4" selected>4 阶（推荐）</option>
+                <option value="6">6 阶（陡峭）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>陷波频率</label>
+              <div class="unit"><input type="number" id="notchInput" value="50" min="0" max="128" step="1" /><i>Hz</i></div>
+            </div>
+            <div class="field">
+              <label>陷波 Q 值</label>
+              <input type="number" id="notchQInput" value="30" min="1" max="200" step="1" />
+            </div>
+            <div class="field">
+              <label>工频陷波</label>
+              <label class="switch"><input type="checkbox" id="notchToggle" checked /><span>启用 50/60Hz 陷波</span></label>
+            </div>
+          </div>
+          <div class="row" style="margin-top:14px">
+            <button class="btn" id="btnFilter">执行滤波</button>
+            <button class="btn ghost" id="btnResetFilter" disabled>恢复原始信号</button>
+            <span class="spacer"></span>
+            <span class="tag mute" id="filterPlan">尚未执行</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>去噪效果量化 <small>Metrics</small></h3>
+          <div class="stats" id="filterStats">
+            <div class="stat"><i>原始 RMS</i><b>—</b></div>
+            <div class="stat"><i>滤波后 RMS</i><b>—</b></div>
+            <div class="stat"><i>50Hz 抑制</i><b>—</b></div>
+            <div class="stat"><i>基线漂移抑制</i><b>—</b></div>
+          </div>
+          <div class="tbl-wrap" style="margin-top:14px">
+            <table class="tbl" id="filterTable">
+              <thead><tr><th>通道</th><th>原始 RMS (µV)</th><th>滤波后 RMS (µV)</th><th>50Hz 功率抑制</th><th>0.1-0.5Hz 抑制</th></tr></thead>
+              <tbody><tr><td colspan="5" style="color:#5f7391">执行滤波后显示</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card chart-card">
+            <h3>滤波前后波形对比 <small>Waveform</small>
+              <button class="btn ghost sm" data-png="chartFilter" data-name="filter-compare">保存 PNG</button>
+            </h3>
+            <div class="chart-shell"><canvas id="chartFilter"></canvas></div>
+            <div class="legend" id="filterLegend"></div>
+          </div>
+          <div class="card chart-card">
+            <h3>功率谱对比 <small>PSD (dB)</small>
+              <button class="btn ghost sm" data-png="chartPsd" data-name="psd-compare">保存 PNG</button>
+            </h3>
+            <div class="chart-shell"><canvas id="chartPsd"></canvas></div>
+            <div class="legend" id="psdLegend"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== 3. 特征提取 ========== -->
+      <section class="panel" id="panel-3">
+        <div class="panel-head">
+          <div>
+            <h2><span class="num">03</span>脑电特征提取</h2>
+            <p>按窗分段，提取频带能量、谱熵、Hjorth 参数、统计量等时频特征</p>
+          </div>
+          <span class="tag mute" id="tagStep3">待运行</span>
+        </div>
+
+        <div class="card">
+          <h3>分段与特征配置 <small>Epoching &amp; Features</small></h3>
+          <div class="fields">
+            <div class="field">
+              <label>时间窗长度</label>
+              <div class="unit"><input type="number" id="winInput" value="2" min="0.25" max="30" step="0.25" /><i>秒</i></div>
+            </div>
+            <div class="field">
+              <label>窗重叠率</label>
+              <select id="overlapSelect">
+                <option value="0" selected>0%（不重叠）</option>
+                <option value="0.25">25%</option>
+                <option value="0.5">50%</option>
+                <option value="0.75">75%</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>特征组织方式</label>
+              <select id="scopeSelect">
+                <option value="mean" selected>通道平均（维数低，推荐）</option>
+                <option value="all">全通道拼接（信息全，维数高）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>冗余特征剪枝</label>
+              <label class="switch"><input type="checkbox" id="pruneToggle" /><span>剔除 |r| &gt; 0.98 的冗余特征</span></label>
+            </div>
+          </div>
+          <div class="row" style="margin-top:14px">
+            <button class="btn" id="btnFeatures">提取特征</button>
+            <button class="btn ghost" id="btnExportFeat" disabled>导出特征矩阵 CSV</button>
+            <span class="spacer"></span>
+            <span class="tag mute" id="featPlan">尚未执行</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>特征集概览 <small>Feature Set</small></h3>
+          <div class="stats" id="featStats">
+            <div class="stat"><i>样本（epoch）</i><b>—</b></div>
+            <div class="stat"><i>特征维数</i><b>—</b></div>
+            <div class="stat"><i>类别数</i><b>—</b></div>
+            <div class="stat"><i>每类样本</i><b>—</b></div>
+          </div>
+          <div class="note" id="featNote" style="margin-top:12px;display:none"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card chart-card">
+            <h3>特征空间分布（PCA 前两主成分） <small>Projection</small>
+              <button class="btn ghost sm" data-png="chartScatter" data-name="feature-pca">保存 PNG</button>
+            </h3>
+            <div class="chart-shell"><canvas id="chartScatter"></canvas></div>
+            <div class="legend" id="scatterLegend"></div>
+          </div>
+          <div class="card chart-card">
+            <h3>各频带平均功率 <small>Band Power</small>
+              <button class="btn ghost sm" data-png="chartBand" data-name="band-power">保存 PNG</button>
+            </h3>
+            <div class="chart-shell"><canvas id="chartBand"></canvas></div>
+            <div class="legend" id="bandLegend"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>特征矩阵预览 <small>前 12 个 epoch · 前 10 个特征</small></h3>
+          <div class="tbl-wrap">
+            <table class="tbl" id="featTable">
+              <thead><tr><th>#</th><th>时间窗</th><th>标签</th><th>特征…</th></tr></thead>
+              <tbody><tr><td colspan="4" style="color:#5f7391">提取特征后显示</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card chart-card">
+          <h3>特征判别能力（单因素方差分析 F 值 Top 10） <small>ANOVA F-score</small>
+            <button class="btn ghost sm" data-png="chartFeatTop" data-name="feature-fscore">保存 PNG</button>
+          </h3>
+          <div class="chart-shell short"><canvas id="chartFeatTop"></canvas></div>
+        </div>
+      </section>
+
+      <!-- ========== 4. SVM ========== -->
+      <section class="panel" id="panel-4">
+        <div class="panel-head">
+          <div>
+            <h2><span class="num">04</span>SVM 分类模型</h2>
+            <p>SMO 求解支持向量机，分层 K 折交叉验证评估泛化能力</p>
+          </div>
+          <span class="tag mute" id="tagStep4">待运行</span>
+        </div>
+
+        <div class="card">
+          <h3>模型超参数 <small>Hyper Parameters</small></h3>
+          <div class="fields">
+            <div class="field">
+              <label>核函数</label>
+              <select id="kernelSelect">
+                <option value="rbf" selected>RBF 高斯核</option>
+                <option value="linear">线性核</option>
+                <option value="poly">多项式核（3 阶）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>惩罚系数 C</label>
+              <input type="number" id="cInput" value="1" min="0.001" max="1000" step="0.1" />
+            </div>
+            <div class="field">
+              <label>核宽度 γ</label>
+              <input type="text" id="gammaInput" value="scale" placeholder="scale 或数值" />
+            </div>
+            <div class="field">
+              <label>交叉验证折数</label>
+              <select id="kInput">
+                <option value="3">3 折</option>
+                <option value="5" selected>5 折</option>
+                <option value="10">10 折</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>特征标准化</label>
+              <label class="switch"><input type="checkbox" id="stdToggle" checked /><span>Z-score（在训练折内拟合）</span></label>
+            </div>
+          </div>
+          <div class="row" style="margin-top:14px">
+            <button class="btn" id="btnTrain">训练并交叉验证</button>
+            <button class="btn ghost" id="btnExportModel" disabled>导出模型参数 JSON</button>
+            <span class="spacer"></span>
+            <span class="tag mute" id="modelPlan">尚未训练</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>训练结果 <small>Training Summary</small></h3>
+          <div class="stats" id="modelStats">
+            <div class="stat"><i>训练样本</i><b>—</b></div>
+            <div class="stat"><i>特征维数</i><b>—</b></div>
+            <div class="stat"><i>支持向量</i><b>—</b></div>
+            <div class="stat"><i>交叉验证准确率</i><b>—</b></div>
+            <div class="stat"><i>耗时</i><b>—</b></div>
+          </div>
+          <div class="tbl-wrap" style="margin-top:14px">
+            <table class="tbl" id="cvTable">
+              <thead><tr><th>折</th><th>训练样本</th><th>验证样本</th><th>验证准确率</th></tr></thead>
+              <tbody><tr><td colspan="4" style="color:#5f7391">训练后显示</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card chart-card">
+          <h3>各折验证准确率 <small>Cross Validation</small>
+            <button class="btn ghost sm" data-png="chartCV" data-name="cv-accuracy">保存 PNG</button>
+          </h3>
+          <div class="chart-shell short"><canvas id="chartCV"></canvas></div>
+        </div>
+      </section>
+
+      <!-- ========== 5. 性能评价 ========== -->
+      <section class="panel" id="panel-5">
+        <div class="panel-head">
+          <div>
+            <h2><span class="num">05</span>模型性能评价报告</h2>
+            <p>准确率、精确率、召回率、F1、AUC 与混淆矩阵，自动生成实验结论</p>
+          </div>
+          <span class="tag mute" id="tagStep5">待运行</span>
+        </div>
+
+        <div class="card">
+          <h3>核心指标 <small>Core Metrics</small></h3>
+          <div class="stats" id="metricGrid">
+            <div class="stat"><i>准确率 Accuracy</i><b>—</b></div>
+            <div class="stat"><i>宏平均 F1</i><b>—</b></div>
+            <div class="stat"><i>精确率 Precision</i><b>—</b></div>
+            <div class="stat"><i>召回率 Recall</i><b>—</b></div>
+            <div class="stat"><i>特异性 Specificity</i><b>—</b></div>
+            <div class="stat"><i>AUC</i><b>—</b></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card chart-card">
+            <h3>混淆矩阵 <small>Confusion Matrix</small>
+              <button class="btn ghost sm" data-png="chartConfusion" data-name="confusion-matrix">保存 PNG</button>
+            </h3>
+            <div class="chart-shell"><canvas id="chartConfusion"></canvas></div>
+          </div>
+          <div class="card chart-card">
+            <h3>ROC 曲线 <small>ROC / AUC</small>
+              <button class="btn ghost sm" data-png="chartRoc" data-name="roc-curve">保存 PNG</button>
+            </h3>
+            <div class="chart-shell"><canvas id="chartRoc"></canvas></div>
+            <div class="note" id="rocNote" style="margin-top:10px;display:none"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>分类报告 <small>Classification Report</small></h3>
+          <div class="tbl-wrap">
+            <table class="tbl" id="reportTable">
+              <thead><tr><th>类别</th><th>精确率</th><th>召回率</th><th>F1</th><th>特异性</th><th>支持数</th></tr></thead>
+              <tbody><tr><td colspan="6" style="color:#5f7391">训练后自动生成</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>自动生成结论 <small>Auto Conclusions</small></h3>
+          <ul class="concl" id="conclusions">
+            <li style="color:#5f7391">完成训练后，此处将依据指标自动撰写结论。</li>
+          </ul>
+          <div class="row" style="margin-top:14px">
+            <button class="btn" id="btnDownloadHTML">下载完整 HTML 报告</button>
+            <button class="btn ghost" id="btnDownloadJSON">下载指标 JSON</button>
+            <button class="btn ghost" id="btnDownloadPred">下载逐样本预测 CSV</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== 6. 可视化 ========== -->
+      <section class="panel" id="panel-6">
+        <div class="panel-head">
+          <div>
+            <h2><span class="num">06</span>实验结果可视化图表</h2>
+            <p>实验全流程图表汇总，可逐张导出 PNG</p>
+          </div>
+          <span class="tag mute" id="tagStep6">待运行</span>
+        </div>
+
+        <div class="grid-2">
+          <div class="card chart-card">
+            <h3>① 原始脑电波形 <small>Raw</small>
+              <button class="btn ghost sm" data-png="gRaw" data-name="01-raw">PNG</button></h3>
+            <div class="chart-shell"><canvas id="gRaw"></canvas></div>
+          </div>
+          <div class="card chart-card">
+            <h3>② 滤波去噪效果 <small>Filtered</small>
+              <button class="btn ghost sm" data-png="gFilter" data-name="02-filter">PNG</button></h3>
+            <div class="chart-shell"><canvas id="gFilter"></canvas></div>
+          </div>
+          <div class="card chart-card">
+            <h3>③ 功率谱密度 <small>PSD</small>
+              <button class="btn ghost sm" data-png="gPsd" data-name="03-psd">PNG</button></h3>
+            <div class="chart-shell"><canvas id="gPsd"></canvas></div>
+          </div>
+          <div class="card chart-card">
+            <h3>④ 频带能量分布 <small>Band Power</small>
+              <button class="btn ghost sm" data-png="gBand" data-name="04-band">PNG</button></h3>
+            <div class="chart-shell"><canvas id="gBand"></canvas></div>
+          </div>
+          <div class="card chart-card">
+            <h3>⑤ 特征空间分布 <small>PCA</small>
+              <button class="btn ghost sm" data-png="gScatter" data-name="05-pca">PNG</button></h3>
+            <div class="chart-shell"><canvas id="gScatter"></canvas></div>
+          </div>
+          <div class="card chart-card">
+            <h3>⑥ 混淆矩阵 <small>Confusion</small>
+              <button class="btn ghost sm" data-png="gConfusion" data-name="06-confusion">PNG</button></h3>
+            <div class="chart-shell"><canvas id="gConfusion"></canvas></div>
+          </div>
+          <div class="card chart-card">
+            <h3>⑦ ROC 曲线 <small>ROC</small>
+              <button class="btn ghost sm" data-png="gRoc" data-name="07-roc">PNG</button></h3>
+            <div class="chart-shell"><canvas id="gRoc"></canvas></div>
+          </div>
+          <div class="card chart-card">
+            <h3>⑧ 交叉验证准确率 <small>CV</small>
+              <button class="btn ghost sm" data-png="gCV" data-name="08-cv">PNG</button></h3>
+            <div class="chart-shell"><canvas id="gCV"></canvas></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>流程日志 <small>Pipeline Log</small></h3>
+          <div class="log" id="pipelineLog"></div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<div id="toasts"></div>
+
+<script src="assets/js/core/dsp.js?v=5"></script>
+<script src="assets/js/core/io.js?v=5"></script>
+<script src="assets/js/core/features.js?v=5"></script>
+<script src="assets/js/core/svm.js?v=5"></script>
+<script src="assets/js/core/metrics.js?v=5"></script>
+<script src="assets/js/ui/charts.js?v=5"></script>
+<script src="assets/js/ui/app.js?v=5"></script>
+</body>
+</html>
