@@ -33,8 +33,10 @@
 
   const $ = function (s) { return document.querySelector(s); };
   const $$ = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
-  function num(sel) { const v = parseFloat($(sel).value); return isFinite(v) ? v : 0; }
+  function num(sel) { const raw = $(sel).value; if (raw == null || String(raw).trim() === '') return 0; const v = Number(raw); return Number.isFinite(v) ? v : 0; }
   function el(id) { return typeof id === 'string' ? document.getElementById(id) : id; }
+  function esc(value) { return String(value == null ? '' : value).replace(/[&<>\"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;' })[c]; }); }
+  function csvCell(value) { const v = String(value == null ? '' : value); return /[\",\r\n]/.test(v) ? '\"' + v.replace(/\"/g, '\"\"') + '\"' : v; }
 
   function toast(msg, type) {
     const t = document.createElement('div');
@@ -54,7 +56,13 @@
     if (!box) return;
     const stamp = new Date().toTimeString().slice(0, 8);
     const div = document.createElement('div');
-    div.innerHTML = '<b>[' + stamp + ']</b> ' + (cls ? '<span class="' + cls + '">' + msg + '</span>' : msg);
+    const time = document.createElement('b');
+    time.textContent = '[' + stamp + '] ';
+    div.appendChild(time);
+    const message = document.createElement(cls ? 'span' : 'span');
+    if (cls) message.className = cls;
+    message.textContent = String(msg);
+    div.appendChild(message);
     box.appendChild(div);
     box.scrollTop = box.scrollHeight;
   }
@@ -118,7 +126,7 @@
     if (!ds) { box.innerHTML = '<span class="chip">未加载数据</span>'; return; }
     const nm = ds.name.length > 18 ? ds.name.slice(0, 17) + '…' : ds.name;
     const items = [
-      '<span class="chip">文件 <b>' + nm + '</b></span>',
+      '<span class="chip">文件 <b>' + esc(nm) + '</b></span>',
       '<span class="chip">fs <b>' + ds.fs + '</b> Hz</span>',
       '<span class="chip">通道 <b>' + ds.channels.length + '</b></span>',
       '<span class="chip">时长 <b>' + ds.meta.duration.toFixed(1) + '</b> s</span>'
@@ -134,7 +142,7 @@
     box.innerHTML = ds.channels.map(function (ch, i) {
       const on = S.active.indexOf(i) >= 0;
       return '<label class="chan ' + (on ? 'on' : '') + '" data-ci="' + i + '">' +
-        '<input type="checkbox" ' + (on ? 'checked' : '') + '/>' + ch.name + '</label>';
+        '<input type="checkbox" ' + (on ? 'checked' : '') + '/>' + esc(ch.name) + '</label>';
     }).join('');
     box.onchange = function (e) {
       const wrap = e.target.closest('.chan');
@@ -162,13 +170,13 @@
       '<div class="stat"><i>采样率</i><b>' + ds.fs + '<s>Hz</s></b></div>';
 
     const note = $('#dsNote');
-    const parts = ['<b>来源：</b>' + ds.meta.source];
-    if (ds.meta.notes && ds.meta.notes.length) parts.push(ds.meta.notes.map(function (n) { return '· ' + n; }).join('<br>'));
+    const parts = ['<b>来源：</b>' + esc(ds.meta.source)];
+    if (ds.meta.notes && ds.meta.notes.length) parts.push(ds.meta.notes.map(function (n) { return '· ' + esc(n); }).join('<br>'));
     if (ds.labels) {
       const counts = {};
       for (let i = 0; i < ds.labels.length; i++) counts[ds.labels[i]] = (counts[ds.labels[i]] || 0) + 1;
       parts.push('<b>标签分布：</b>' + (ds.labelNames || []).map(function (n, i) {
-        return n + ' ' + (counts[i] || 0);
+        return esc(n) + ' ' + (counts[i] || 0);
       }).join(' · '));
     } else {
       parts.push('<b>标签：</b>未检测到标签列（仍可完成读取 / 滤波 / 特征提取）');
@@ -226,10 +234,6 @@
     try {
       toast('正在解析 ' + file.name + ' …');
       const ds = await IO.readFile(file, { fs: num('#fsInput'), unitMode: $('#unitSelect').value });
-      if (ds.channels.length > 16) {
-        ds.channels = ds.channels.slice(0, 16);
-        ds.meta.notes.push('通道过多，仅保留前 16 个');
-      }
       await loadDataset(ds);
       goStep(2);
     } catch (e) {
@@ -249,7 +253,7 @@
     const box = document.getElementById(id);
     if (!box) return;
     box.innerHTML = items.map(function (it) {
-      return '<span><i style="background:' + it.color + '"></i>' + it.name + '</span>';
+      return '<span><i style="background:' + it.color + '"></i>' + esc(it.name) + '</span>';
     }).join('');
   }
 
@@ -447,7 +451,7 @@
     if (!canvas) return;
     const m = S.model;
     if (!m) return Charts.clear(canvas, '训练后显示');
-    if (!m.roc) return Charts.clear(canvas, '多分类任务不绘制 ROC（可作二分类参考）');
+    if (!m.roc) return Charts.clear(canvas, m.classes.length > 2 ? '多分类任务不绘制 ROC' : '验证折缺少正负类，无法计算可靠 ROC');
     Charts.roc(canvas, { points: m.roc, auc: m.aucMean });
   }
 
@@ -574,7 +578,7 @@
         '<div class="stat ok"><i>基线漂移抑制</i><b>' + (sumDrift / cnt).toFixed(1) + '<s>dB</s></b></div>';
 
       $('#filterTable tbody').innerHTML = out.stats.map(function (s) {
-        return '<tr><td>' + s.name + '</td><td>' + s.rms0.toFixed(2) + '</td><td>' + s.rms1.toFixed(2) +
+        return '<tr><td>' + esc(s.name) + '</td><td>' + s.rms0.toFixed(2) + '</td><td>' + s.rms1.toFixed(2) +
           '</td><td>' + s.lineDb.toFixed(1) + ' dB</td><td>' + s.driftDb.toFixed(1) + ' dB</td></tr>';
       }).join('');
       $('#btnResetFilter').disabled = false;
@@ -597,10 +601,10 @@
     $('#btnExportFeat').addEventListener('click', function () {
       const f = S.features;
       if (!f) return;
-      const lines = [['epoch', 'window', 'label'].concat(f.names).join(',')];
+      const lines = [['epoch', 'window', 'label'].concat(f.names).map(csvCell).join(',')];
       f.X.forEach(function (row, i) {
-        const lb = f.labels ? String(labelName(f.labels[i])).replace(/,/g, '，') : '';
-        lines.push([i + 1, f.epochNames[i], lb].concat(row.map(function (v) { return v.toFixed(5); })).join(','));
+        const lb = f.labels ? labelName(f.labels[i]) : '';
+        lines.push([i + 1, f.epochNames[i], lb].concat(row.map(function (v) { return v.toFixed(8); })).map(csvCell).join(','));
       });
       IO.download('eeg-features.csv', lines.join('\n'), 'text/csv;charset=utf-8');
       toast('已导出特征矩阵 CSV');
@@ -644,17 +648,10 @@
         ? Array.from(new Set(Array.from(res.labels))).sort(function (a, b) { return a - b; })
         : [];
 
-      let pruneMsg = '';
-      if ($('#pruneToggle').checked && res.labels) {
-        const pr = Features.pruneCorrelated(res.X, res.names, 0.98);
-        if (pr.removed.length) {
-          res.X = Features.subsetColumns(res.X, pr.keep);
-          res.names = pr.keep.map(function (i) { return res.names[i]; });
-          pruneMsg = '已剔除 ' + pr.removed.length + ' 个 |r|>0.98 的冗余特征';
-        } else {
-          pruneMsg = '未发现 |r|>0.98 的冗余特征';
-        }
-      }
+      res.pruneRequested = $('#pruneToggle').checked;
+      const pruneMsg = res.pruneRequested
+        ? '冗余特征剪枝将在每一折训练集内部独立拟合，避免验证集信息泄漏'
+        : '';
 
       const scaler = Features.fitScaler(res.X);
       const Xs = Features.applyScaler(res.X, scaler);
@@ -716,11 +713,11 @@
     if (!f) return;
     const showF = f.names.slice(0, 10);
     document.querySelector('#featTable thead').innerHTML = '<tr><th>#</th><th>时间窗</th><th>标签</th>' +
-      showF.map(function (n) { return '<th>' + n + '</th>'; }).join('') + '</tr>';
+      showF.map(function (n) { return '<th>' + esc(n) + '</th>'; }).join('') + '</tr>';
     const rows = [];
     for (let i = 0; i < Math.min(12, f.X.length); i++) {
       rows.push('<tr><td>' + (i + 1) + '</td><td class="txt">' + f.epochNames[i] + '</td><td class="txt">' +
-        (f.labels ? labelName(f.labels[i]) : '—') + '</td>' +
+        (f.labels ? esc(labelName(f.labels[i])) : '—') + '</td>' +
         showF.map(function (_, j) { return '<td>' + f.X[i][j].toFixed(3) + '</td>'; }).join('') + '</tr>');
     }
     $('#featTable tbody').innerHTML = rows.join('');
@@ -742,7 +739,7 @@
         gamma: fm.gamma,
         classes: m.classes,
         labelNames: m.classes.map(labelName),
-        featureNames: S.features.names,
+        featureNames: m.featureNames || S.features.names,
         scaler: m.scaler ? { mean: Array.from(m.scaler.mean), std: Array.from(m.scaler.std) } : null,
         bias: fm.b,
         supportVectors: fm.multiclass
@@ -767,16 +764,18 @@
     if (f.classes.length < 2) { toast('至少需要两个类别才能训练分类器', 'err'); return; }
 
     const kernel = $('#kernelSelect').value;
-    const C = num('#cInput') || 1;
+    const C = num('#cInput');
     const gRaw = $('#gammaInput').value.trim();
-    const gamma = (!gRaw || gRaw === 'scale') ? 0 : parseFloat(gRaw) || 0;
+    const gamma = (!gRaw || gRaw.toLowerCase() === 'scale') ? 0 : Number(gRaw);
+    if (!Number.isFinite(C) || C <= 0) { toast('SVM 惩罚系数 C 必须是大于 0 的有限数值', 'err'); return; }
+    if (gRaw && gRaw.toLowerCase() !== 'scale' && (!Number.isFinite(gamma) || gamma <= 0)) { toast('核宽度 γ 必须输入 scale 或大于 0 的有限数值', 'err'); return; }
     const k = Number($('#kInput').value);
     const standardize = $('#stdToggle').checked;
 
-    let X = f.X, y = Array.from(f.labels), capped = false;
+    const X = f.X, y = Array.from(f.labels);
     if (X.length > 1500) {
-      const sub = balancedSubsample(X, y, 1500);
-      X = sub.X; y = sub.y; capped = true;
+      toast('当前浏览器版 SVM 为控制内存，单次最多处理 1500 个 epoch；请增大时间窗、降低重叠率或减少数据量。程序不会随机抽样后继续报告可能偏倚的指标。', 'err');
+      return;
     }
 
     try {
@@ -784,12 +783,13 @@
       const t0 = performance.now();
       const cv = Metrics.crossValidate(X, y, {
         k: k, C: C, kernel: kernel, gamma: gamma, standardize: standardize,
-        labelNames: S.dataset.labelNames, classes: f.classes
+        labelNames: S.dataset.labelNames, classes: f.classes,
+        purgeGap: Math.max(1, Math.ceil(f.epochInfo.win / f.epochInfo.step) - 1),
+        pruneThreshold: f.pruneRequested ? 0.98 : null, featureNames: f.names
       });
       cv.wallMs = performance.now() - t0;
       cv.kernelName = kernel;
       cv.C = C;
-      cv.capped = capped;
       S.model = cv;
       setDone(4, true);
 
@@ -800,7 +800,7 @@
         '<div class="stat accent"><i>交叉验证准确率</i><b>' + (cv.meanAcc * 100).toFixed(1) + '<s>%</s></b></div>' +
         '<div class="stat"><i>耗时</i><b>' + cv.wallMs.toFixed(0) + '<s>ms</s></b></div>';
       $('#modelPlan').textContent = (kernel === 'linear' ? '线性核' : kernel === 'rbf' ? 'RBF 核' : 'Poly 核') +
-        ' · C=' + C + ' · γ=' + (cv.finalModel.gamma ? cv.finalModel.gamma.toFixed(4) : '—') + ' · ' + cv.k + ' 折';
+        ' · C=' + C + ' · γ=' + (cv.finalModel.gamma ? cv.finalModel.gamma.toFixed(4) : '—') + ' · ' + cv.k + ' 折 · 时间分块验证';
 
       $('#cvTable tbody').innerHTML = cv.folds.map(function (r) {
         const color = r.acc >= 0.8 ? '#33d69f' : r.acc >= 0.6 ? '#f5b942' : '#f2637f';
@@ -811,9 +811,8 @@
       drawCV();
       $('#btnExportModel').disabled = false;
 
-      logMsg('SVM 训练完成：' + cv.k + ' 折交叉验证准确率 ' + (cv.meanAcc * 100).toFixed(1) + '% ± ' +
-        (cv.stdAcc * 100).toFixed(1) + '%，支持向量 ' + cv.finalModel.nSV + ' 个，耗时 ' + cv.wallMs.toFixed(0) + ' ms' +
-        (capped ? '（样本已抽样至 1500 上限）' : ''), 'ok');
+      logMsg('SVM 训练完成：' + cv.k + ' 折时间分块交叉验证准确率 ' + (cv.meanAcc * 100).toFixed(1) + '% ± ' +
+        (cv.stdAcc * 100).toFixed(1) + '%，支持向量 ' + cv.finalModel.nSV + ' 个，耗时 ' + cv.wallMs.toFixed(0) + ' ms', 'ok');
       toast('交叉验证准确率 ' + (cv.meanAcc * 100).toFixed(1) + '%');
       buildReport();
       goStep(5);
@@ -825,23 +824,6 @@
     }
   }
 
-  function balancedSubsample(X, y, cap) {
-    const byClass = {};
-    y.forEach(function (c, i) { (byClass[c] = byClass[c] || []).push(i); });
-    const rnd = IO.mulberry32(7);
-    const keep = [];
-    Object.keys(byClass).forEach(function (c) {
-      const arr = byClass[c].slice();
-      for (let i = arr.length - 1; i > 0; i--) {
-        const j = Math.floor(rnd() * (i + 1));
-        const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
-      }
-      const want = Math.max(4, Math.round((arr.length / X.length) * cap));
-      keep.push.apply(keep, arr.slice(0, want));
-    });
-    keep.sort(function (a, b) { return a - b; });
-    return { X: keep.map(function (i) { return X[i]; }), y: keep.map(function (i) { return y[i]; }) };
-  }
 
   // ---------------- 步骤 5 ----------------
   function buildReport() {
@@ -854,12 +836,12 @@
       '<div class="stat ok"><i>宏平均 F1</i><b>' + rep.macroF1.toFixed(3) + '</b></div>' +
       '<div class="stat"><i>精确率 Precision</i><b>' + rep.macroPrecision.toFixed(3) + '</b></div>' +
       '<div class="stat"><i>召回率 Recall</i><b>' + rep.macroRecall.toFixed(3) + '</b></div>' +
-      '<div class="stat"><i>特异性 Specificity</i><b>' + rep.perClass[0].specificity.toFixed(3) + '</b></div>' +
+      '<div class="stat"><i>宏平均特异性</i><b>' + (rep.perClass.reduce(function (sum, r) { return sum + r.specificity; }, 0) / rep.perClass.length).toFixed(3) + '</b></div>' +
       '<div class="stat ' + (m.aucMean == null ? '' : 'ok') + '"><i>AUC</i><b>' +
-      (m.aucMean == null ? '多分类' : m.aucMean.toFixed(3)) + '</b></div>';
+      (m.aucMean == null ? '不可计算' : m.aucMean.toFixed(3)) + '</b></div>';
 
     $('#reportTable tbody').innerHTML = rep.perClass.map(function (r) {
-      return '<tr><td class="txt">' + r.name + '</td><td>' + r.precision.toFixed(3) + '</td><td>' + r.recall.toFixed(3) +
+      return '<tr><td class="txt">' + esc(r.name) + '</td><td>' + r.precision.toFixed(3) + '</td><td>' + r.recall.toFixed(3) +
         '</td><td>' + r.f1.toFixed(3) + '</td><td>' + r.specificity.toFixed(3) + '</td><td>' + r.support + '</td></tr>';
     }).join('') +
       '<tr><td class="txt"><b>宏平均</b></td><td>' + rep.macroPrecision.toFixed(3) + '</td><td>' + rep.macroRecall.toFixed(3) +
@@ -870,10 +852,13 @@
     const rocNote = $('#rocNote');
     rocNote.style.display = 'block';
     if (!m.roc) {
-      rocNote.textContent = '当前为 ' + m.classes.length + ' 分类任务，ROC/AUC 仅对二分类输出。';
+      rocNote.textContent = m.classes.length > 2
+        ? '当前为 ' + m.classes.length + ' 分类任务，当前报告未计算多分类 ROC/AUC。'
+        : '二分类任务，但没有同时包含正负类别的有效验证折，无法可靠计算 ROC/AUC。';
     } else {
-      rocNote.innerHTML = 'AUC = <b>' + m.aucMean.toFixed(3) + '</b>（各折均值），合并预测 AUC = <b>' +
-        m.aucPooled.toFixed(3) + '</b>';
+      rocNote.textContent = m.aucMean == null
+        ? '二分类任务，但验证折未同时包含正负类别，无法可靠计算 AUC。'
+        : 'AUC = ' + m.aucMean.toFixed(3) + '（' + m.aucFoldCount + ' 个同时包含正负类别的验证折均值；不合并不同折的决策分数）';
     }
 
     drawConfusion();
@@ -886,14 +871,14 @@
     const m = S.model, rep = m.report;
     const base = 1 / m.classes.length;
     const kernelText = m.kernelName === 'linear' ? '线性核' : m.kernelName === 'rbf' ? 'RBF 高斯核' : '3 阶多项式核';
-    const aucText = m.aucMean == null ? '（多分类任务未计算）'
+    const aucText = m.aucMean == null ? '（当前数据未获得可用的 AUC）'
       : m.aucMean >= 0.95 ? '接近完美区分' : m.aucMean >= 0.9 ? '区分能力优秀'
         : m.aucMean >= 0.8 ? '区分能力良好' : m.aucMean >= 0.7 ? '区分能力中等' : '区分能力较弱';
     const items = [];
 
     items.push('实验数据共 <b>' + m.nSamples + '</b> 个 epoch、<b>' + m.nFeatures + '</b> 维特征（' +
       (S.features.scope === 'mean' ? '通道平均' : '全通道拼接') + '），共 <b>' + m.classes.length + '</b> 类：' +
-      m.classes.map(labelName).join(' / ') + '，采用 <b>' + m.k + '</b> 折分层交叉验证。');
+      m.classes.map(function (c) { return esc(labelName(c)); }).join(' / ') + '，采用 <b>' + m.k + '</b> 折时间顺序分块交叉验证，并在折边界剔除相邻窗口。');
     items.push('SVM 模型（' + kernelText + '，C = ' + m.C + '）平均准确率 <b>' + (m.meanAcc * 100).toFixed(1) + '% ± ' +
       (m.stdAcc * 100).toFixed(1) + '%</b>，合并混淆矩阵准确率 <b>' + (rep.accuracy * 100).toFixed(1) +
       '%</b>，较随机猜测（' + (base * 100).toFixed(1) + '%）提升 <b>' +
@@ -904,8 +889,8 @@
 
     const sorted = rep.perClass.slice().sort(function (a, b) { return b.f1 - a.f1; });
     if (sorted.length > 1) {
-      items.push('类别表现：<b>' + sorted[0].name + '</b> 识别最好（F1 = ' + sorted[0].f1.toFixed(3) +
-        '），<b>' + sorted[sorted.length - 1].name + '</b> 相对较弱（F1 = ' +
+      items.push('类别表现：<b>' + esc(sorted[0].name) + '</b> 识别最好（F1 = ' + sorted[0].f1.toFixed(3) +
+        '），<b>' + esc(sorted[sorted.length - 1].name) + '</b> 相对较弱（F1 = ' +
         sorted[sorted.length - 1].f1.toFixed(3) + '）。');
     }
 
@@ -915,7 +900,7 @@
         .sort(function (a, b) { return b.v - a.v; }).slice(0, 3);
       if (top[0] && top[0].v > 0) {
         items.push('区分能力最强的特征为 <b>' + top.map(function (o) {
-          return o.n + '（F=' + o.v.toFixed(1) + '）';
+          return esc(o.n) + '（F=' + o.v.toFixed(1) + '）';
         }).join('、') + '</b>，说明这些频段/统计量在两类之间的差异最显著。');
       }
     }
@@ -975,11 +960,11 @@
           (f.acc * 100).toFixed(2) + '%</td></tr>';
       }).join('');
       const classRows = rep.perClass.map(function (r) {
-        return '<tr><td>' + r.name + '</td><td>' + r.precision.toFixed(3) + '</td><td>' + r.recall.toFixed(3) +
+        return '<tr><td>' + esc(r.name) + '</td><td>' + r.precision.toFixed(3) + '</td><td>' + r.recall.toFixed(3) +
           '</td><td>' + r.f1.toFixed(3) + '</td><td>' + r.support + '</td></tr>';
       }).join('');
       const filterRows = (S.filtered ? S.filtered.stats : []).map(function (s) {
-        return '<tr><td>' + s.name + '</td><td>' + s.rms0.toFixed(2) + '</td><td>' + s.rms1.toFixed(2) + '</td><td>' +
+        return '<tr><td>' + esc(s.name) + '</td><td>' + s.rms0.toFixed(2) + '</td><td>' + s.rms1.toFixed(2) + '</td><td>' +
           s.lineDb.toFixed(1) + '</td><td>' + s.driftDb.toFixed(1) + '</td></tr>';
       }).join('');
       const concl = makeConclusions();
@@ -1003,7 +988,7 @@
         'footer{margin-top:36px;border-top:1px solid #e2e8f0;padding-top:12px;font-size:11.5px;color:#94a3b8}' +
         '</style></head><body><div class="page">' +
         '<h1>EEG + AI 实验报告</h1>' +
-        '<div class="meta">数据：' + ds.name + ' ｜ 通道：' + ds.channels.length + ' ｜ 采样率：' + ds.fs +
+        '<div class="meta">数据：' + esc(ds.name) + ' ｜ 通道：' + ds.channels.length + ' ｜ 采样率：' + ds.fs +
         ' Hz ｜ 时长：' + ds.meta.duration.toFixed(1) + ' s ｜ 生成时间：' + now.toLocaleString('zh-CN') + '</div>' +
 
         '<h2>1. 实验概要</h2><div class="cards">' +
@@ -1014,12 +999,12 @@
         '<div class="c"><i>样本数</i><b>' + m.nSamples + '</b></div></div>' +
         '<p style="font-size:13px;color:#475569">流程：原始读取 → Butterworth 零相位带通 + 陷波 → 分窗特征提取 → SVM（' +
         (m.kernelName === 'linear' ? '线性核' : m.kernelName === 'rbf' ? 'RBF 核' : 'Poly 核') +
-        '）分类 → ' + m.k + ' 折分层交叉验证评价。</p>' +
+        '）分类 → ' + m.k + ' 折时间顺序分块验证（边界 purge）评价。</p>' +
 
         '<h2>2. 数据与预处理</h2><table><tr><th>项目</th><th>值</th></tr>' +
-        '<tr><td>数据来源</td><td>' + ds.meta.source + '</td></tr>' +
+        '<tr><td>数据来源</td><td>' + esc(ds.meta.source) + '</td></tr>' +
         '<tr><td>采样率 / 时长</td><td>' + ds.fs + ' Hz / ' + ds.meta.duration.toFixed(1) + ' s</td></tr>' +
-        '<tr><td>参与通道</td><td>' + activeChannels().map(function (i) { return ds.channels[i].name; }).join(', ') + '</td></tr>' +
+        '<tr><td>参与通道</td><td>' + activeChannels().map(function (i) { return esc(ds.channels[i].name); }).join(', ') + '</td></tr>' +
         '<tr><td>滤波链</td><td>' + (S.filtered ? (S.filtered.plan.join(' + ') || '未启用') : '未执行滤波') + '</td></tr>' +
         '<tr><td>分段设置</td><td>窗长 ' + (S.features.epochInfo.win / ds.fs).toFixed(2) + ' s，步长 ' +
         (S.features.epochInfo.step / ds.fs).toFixed(2) + ' s</td></tr></table>' +
@@ -1038,7 +1023,7 @@
         }).join('') +
 
         '<h2>' + (5 + secOffset) + '. 结论</h2><ul>' + concl + '</ul>' +
-        '<footer>本报告由 EEG·AI 实验平台自动生成；指标基于 ' + m.k + ' 折分层交叉验证的合并预测结果。</footer>' +
+        '<footer>本报告由 EEG·AI 实验平台自动生成；指标基于 ' + m.k + ' 折时间顺序分块交叉验证；折边界使用 purge，避免相邻窗口跨集合。</footer>' +
         '</div></body></html>';
 
       IO.download('EEG-SVM-实验报告.html', html, 'text/html;charset=utf-8');
@@ -1063,7 +1048,7 @@
         metrics: {
           accuracy: m.report.accuracy, macroF1: m.report.macroF1, macroPrecision: m.report.macroPrecision,
           macroRecall: m.report.macroRecall, balancedAccuracy: m.report.balancedAccuracy,
-          aucMean: m.aucMean, aucPooled: m.aucPooled,
+          aucMean: m.aucMean, aucFoldCount: m.aucFoldCount, aucPooled: null,
           confusionMatrix: m.report.cm, classes: m.classes.map(labelName), perClass: m.report.perClass
         },
         folds: m.folds,
@@ -1079,8 +1064,7 @@
       m.yTrue.forEach(function (t, i) {
         const p = m.yPred[i];
         const s = m.scoreInfo[i] ? m.scoreInfo[i].score.toFixed(4) : '';
-        lines.push([i + 1, '"' + S.features.epochNames[i] + '"', '"' + labelName(t) + '"', '"' + labelName(p) + '"',
-          t === p ? 1 : 0, s].join(','));
+        lines.push([i + 1, S.features.epochNames[i], labelName(t), labelName(p), t === p ? 1 : 0, s].map(csvCell).join(','));
       });
       IO.download('eeg-predictions.csv', lines.join('\n'), 'text/csv;charset=utf-8');
       toast('逐样本预测已导出');

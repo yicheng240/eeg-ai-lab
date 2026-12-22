@@ -1,6 +1,6 @@
 /* ============================================================
    metrics.js —— 模型性能评价
-   分层 K 折交叉验证、混淆矩阵、精确率/召回率/F1、ROC-AUC
+   时间顺序分块交叉验证、混淆矩阵、精确率/召回率/F1、ROC-AUC
    ============================================================ */
 (function (global) {
   'use strict';
@@ -28,6 +28,19 @@
     });
     // 保证每折内部样本顺序随机
     folds.forEach(function (f) { seededShuffle(f, rnd); });
+    return folds;
+  }
+
+  /** 时间顺序分块交叉验证：不随机打散相邻 epoch，降低时序泄漏风险 */
+  function blockedFolds(n, k) {
+    const folds = [];
+    for (let f = 0; f < k; f++) {
+      const start = Math.floor(f * n / k);
+      const end = Math.floor((f + 1) * n / k);
+      const indices = [];
+      for (let i = start; i < end; i++) indices.push(i);
+      folds.push(indices);
+    }
     return folds;
   }
 
@@ -166,16 +179,31 @@
   }
 
   /**
-   * 分层交叉验证 + 最终模型训练
+   * 时间顺序分块交叉验证 + 最终模型训练
    * @param {number[][]} X
    * @param {number[]} y
    * @param {object} opts {k, C, kernel, gamma, degree, standardize, seed, classes}
    */
   function crossValidate(X, y, opts) {
+    opts = opts || {};
     const F = EEG.Features;
+    if (!Array.isArray(X) || !X.length || !Array.isArray(y) || y.length !== X.length) throw new Error('特征矩阵 X 与标签 y 必须是非空且等长的数组');
+    const dimension = X[0] && X[0].length;
+    if (!dimension) throw new Error('特征矩阵没有特征列');
+    X.forEach(function (row, i) {
+      if (!row || row.length !== dimension) throw new Error('第 ' + (i + 1) + ' 个样本的特征维数不一致');
+      row.forEach(function (v, j) { if (!Number.isFinite(v)) throw new Error('第 ' + (i + 1) + ' 个样本第 ' + (j + 1) + ' 个特征不是有限数值'); });
+      if (y[i] == null || !Number.isFinite(Number(y[i]))) throw new Error('第 ' + (i + 1) + ' 个样本标签无效');
+    });
     const SVM = EEG.SVM;
-    const k = Math.max(2, Math.min(opts.k || 5, 10));
+    const requestedK = Number(opts.k || 5);
+    if (!Number.isInteger(requestedK) || requestedK < 2 || requestedK > 10) throw new Error('交叉验证折数必须是 2–10 的整数');
+    const k = requestedK;
+    const C = Number(opts.C == null ? 1 : opts.C);
+    if (!Number.isFinite(C) || C <= 0) throw new Error('SVM 惩罚系数 C 必须大于 0');
+    if (opts.gamma != null && Number(opts.gamma) !== 0 && (!Number.isFinite(Number(opts.gamma)) || Number(opts.gamma) < 0)) throw new Error('SVM γ 必须为 0（scale）或正数');
     const classes = Array.from(new Set(y)).sort(function (a, b) { return a - b; });
+    if (opts.classes && (opts.classes.length !== classes.length || opts.classes.some(function (c) { return classes.indexOf(c) < 0; }))) throw new Error('传入的类别列表与标签 y 不一致');
     if (classes.length < 2) throw new Error('数据中只有一个类别，无法训练分类器');
 
     // 每类样本数不足时自动降折
@@ -184,19 +212,34 @@
     if (minCount < 2) throw new Error('每个类别至少需要 2 个样本（当前最少一类只有 ' + minCount + ' 个）');
     const realK = Math.max(2, Math.min(k, minCount));
 
-    const folds = stratifiedFolds(y, realK, opts.seed || 2024);
+    const folds = blockedFolds(y.length, realK);
+    const purgeGap = Number.isInteger(opts.purgeGap) && opts.purgeGap >= 0 ? opts.purgeGap : 1;
     const foldResults = [];
     const yTrueAll = [], yPredAll = [], scoreAll = [];
     let lastModel = null;
 
     for (let f = 0; f < realK; f++) {
       const validIdx = folds[f];
+      const validStart = validIdx[0], validEnd = validIdx[validIdx.length - 1];
       const trainIdx = [];
-      for (let g = 0; g < realK; g++) if (g !== f) trainIdx.push.apply(trainIdx, folds[g]);
+      for (let i = 0; i < y.length; i++) {
+        if (i < validStart - purgeGap || i > validEnd + purgeGap) trainIdx.push(i);
+      }
       if (!validIdx.length || !trainIdx.length) continue;
+      const trainClasses = new Set(trainIdx.map(function (i) { return y[i]; }));
+      const missingTrainClasses = classes.filter(function (c) { return !trainClasses.has(c); });
+      if (missingTrainClasses.length) {
+        throw new Error('时间分块交叉验证的第 ' + (f + 1) + ' 折训练集缺少类别 ' + missingTrainClasses.join(', ') + '。这通常表示标签只出现在单一连续时间段；请提供多段独立实验记录，或重新设计验证方案。程序不会退回随机拆分来掩盖时序泄漏。');
+      }
 
       let Xtr = trainIdx.map(function (i) { return X[i]; });
       let Xva = validIdx.map(function (i) { return X[i]; });
+      if (opts.pruneThreshold != null) {
+        const pr = F.pruneCorrelated(Xtr, opts.featureNames || [], opts.pruneThreshold);
+        Xtr = F.subsetColumns(Xtr, pr.keep);
+        Xva = F.subsetColumns(Xva, pr.keep);
+      }
+      if (!Xtr[0] || !Xtr[0].length) throw new Error('特征剪枝后没有剩余特征');
       if (opts.standardize !== false) {
         const sc = F.fitScaler(Xtr);
         Xtr = F.applyScaler(Xtr, sc);
@@ -231,6 +274,13 @@
     // 最终模型：全部数据训练，用于部署/导出
     let Xall = X;
     let scaler = null;
+    let featureIndices = X[0].map(function (_, i) { return i; });
+    if (opts.pruneThreshold != null) {
+      const finalPrune = F.pruneCorrelated(X, opts.featureNames || [], opts.pruneThreshold);
+      featureIndices = finalPrune.keep;
+      Xall = F.subsetColumns(X, featureIndices);
+      if (!featureIndices.length) throw new Error('最终特征剪枝后没有剩余特征');
+    }
     if (opts.standardize !== false) {
       scaler = F.fitScaler(X);
       Xall = F.applyScaler(X, scaler);
@@ -239,15 +289,18 @@
       C: opts.C, kernel: opts.kernel, gamma: opts.gamma, degree: opts.degree, classes: classes
     });
 
-    let aucMean = null, roc = null, pooledAuc = null;
+    let aucMean = null, roc = null, pooledAuc = null, aucFoldCount = 0;
     if (!finalModel.multiclass) {
       const positives = classes[1];
       const foldCurves = [];
       foldResults.filter(function (r) { return !r.model.multiclass; }).forEach(function (r) {
         const scores = scoreAll.filter(function (s) { return s.fold === r.fold - 1; });
-        foldCurves.push(rocCurve(scores.map(function (s) { return s.score; }),
+        const hasPos = scores.some(function (s) { return s.y === positives; });
+        const hasNeg = scores.some(function (s) { return s.y !== positives; });
+        if (hasPos && hasNeg) foldCurves.push(rocCurve(scores.map(function (s) { return s.score; }),
           scores.map(function (s) { return s.y; }), positives));
       });
+      aucFoldCount = foldCurves.length;
       const aucs = foldCurves.map(function (pts) {
         let area = 0;
         for (let i = 1; i < pts.length; i++) {
@@ -255,16 +308,16 @@
         }
         return area;
       });
-      aucMean = aucs.reduce(function (a, b) { return a + b; }, 0) / Math.max(1, aucs.length);
+      aucMean = aucs.length ? aucs.reduce(function (a, b) { return a + b; }, 0) / aucs.length : null;
       // 曲线用各折 ROC 的平均；不再用跨折合并的决策值作图
-      roc = meanRoc(foldCurves);
-      const allScores = scoreAll.map(function (s) { return s.score; });
-      const allY = scoreAll.map(function (s) { return s.y; });
-      pooledAuc = auc(allScores, allY, positives);
+      roc = foldCurves.length ? meanRoc(foldCurves) : null;
+      // 不跨折合并不同模型的决策分数：各折分数尺度可能不同，pooled AUC 不具可比性。
+      pooledAuc = null;
     }
 
     return {
       folds: foldResults.map(function (r) { return { fold: r.fold, n: r.n, trainN: r.trainN, acc: r.acc }; }),
+      cvStrategy: 'chronological-blocked-purged', purgeGap: purgeGap,
       k: realK,
       autoK: realK !== k,
       meanAcc: meanAcc,
@@ -274,6 +327,7 @@
       yPred: yPredAll,
       scoreInfo: scoreAll,
       aucMean: aucMean,
+      aucFoldCount: aucFoldCount,
       aucPooled: pooledAuc,
       roc: roc,
       finalModel: finalModel,
@@ -281,9 +335,11 @@
       classes: classes,
       trainMs: finalModel.trainMs,
       nSamples: X.length,
-      nFeatures: X[0].length
+      nFeatures: featureIndices.length,
+      featureIndices: featureIndices,
+      featureNames: featureIndices.map(function (i) { return (opts.featureNames || [])[i] || ('feature_' + i); })
     };
   }
 
-  EEG.Metrics = { stratifiedFolds, confusionMatrix, report, auc, rocCurve, meanRoc, crossValidate };
+  EEG.Metrics = { stratifiedFolds, blockedFolds, confusionMatrix, report, auc, rocCurve, meanRoc, crossValidate };
 })(typeof window !== 'undefined' ? window : globalThis);

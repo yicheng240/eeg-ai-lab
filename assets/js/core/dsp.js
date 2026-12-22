@@ -62,7 +62,11 @@
    */
   function welchPSD(x, fs, opts) {
     opts = opts || {};
+    if (!x || typeof x.length !== 'number' || x.length < 4) throw new Error('Welch PSD 至少需要 4 个采样点');
+    if (!Number.isFinite(fs) || fs <= 0) throw new Error('Welch PSD 采样率无效');
+    for (let i = 0; i < x.length; i++) if (!Number.isFinite(x[i])) throw new Error('Welch PSD 输入在第 ' + (i + 1) + ' 点包含非有限数值');
     const overlap = opts.overlap == null ? 0.5 : opts.overlap;
+    if (!Number.isFinite(overlap) || overlap < 0 || overlap >= 1) throw new Error('Welch PSD 重叠率必须在 [0, 1)');
     let seg = opts.segmentLength || 256;
     if (!(seg > 0)) seg = 256;
     // 段长取不超过信号长度的最大 2 的幂，且不小于 16
@@ -225,22 +229,27 @@
    * @param {object} cfg {fs, hp, lp, order, notch, notchFreq, notchQ}
    */
   function buildFilters(cfg) {
-    const fs = cfg.fs;
+    const fs = Number(cfg.fs);
+    if (!Number.isFinite(fs) || fs <= 0) throw new Error('滤波采样率无效');
     const order = cfg.order || 4;
+    if (![2, 4, 6, 8].includes(order)) throw new Error('滤波器阶数仅支持 2、4、6、8 阶');
     const nyq = fs / 2;
     const out = { stages: [], describe: [] };
-
-    if (cfg.hp && cfg.hp > 0 && cfg.hp < nyq * 0.95) {
+    if (cfg.hp != null && cfg.hp !== 0 && (!Number.isFinite(Number(cfg.hp)) || Number(cfg.hp) <= 0 || Number(cfg.hp) >= nyq)) throw new Error('高通截止频率必须大于 0 且小于奈奎斯特频率');
+    if (cfg.lp != null && cfg.lp !== 0 && (!Number.isFinite(Number(cfg.lp)) || Number(cfg.lp) <= 0 || Number(cfg.lp) >= nyq)) throw new Error('低通截止频率必须大于 0 且小于奈奎斯特频率');
+    if (cfg.hp && cfg.hp > 0 && cfg.hp < nyq) {
       const qs = sectionsForOrder(order);
       out.hp = qs.map((q) => hpSection(fs, cfg.hp, q));
       out.describe.push('高通 ' + cfg.hp + ' Hz（' + order + ' 阶 Butterworth）');
     }
-    if (cfg.lp && cfg.lp > 0 && cfg.lp < nyq * 0.98) {
+    if (cfg.lp && cfg.lp > 0 && cfg.lp < nyq) {
       const qs = sectionsForOrder(order);
       out.lp = qs.map((q) => lpSection(fs, cfg.lp, q));
       out.describe.push('低通 ' + cfg.lp + ' Hz（' + order + ' 阶 Butterworth）');
     }
-    if (cfg.notch && cfg.notchFreq > 0 && cfg.notchFreq < nyq * 0.98) {
+    if (cfg.notch && (!Number.isFinite(Number(cfg.notchFreq)) || cfg.notchFreq <= 0 || cfg.notchFreq >= nyq)) throw new Error('陷波频率必须大于 0 且小于奈奎斯特频率');
+    if (cfg.notch && (!Number.isFinite(Number(cfg.notchQ || 30)) || Number(cfg.notchQ || 30) <= 0)) throw new Error('陷波 Q 值必须大于 0');
+    if (cfg.notch && cfg.notchFreq > 0 && cfg.notchFreq < nyq) {
       out.notch = [notchSection(fs, cfg.notchFreq, cfg.notchQ || 30)];
       // 二次谐波
       if (cfg.notchFreq * 2 < nyq * 0.98) {

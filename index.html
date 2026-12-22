@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>EEG·AI 实验平台 | 脑电信号处理与分类</title>
 <meta name="description" content="在线 EEG 脑电数据处理平台：原始读取、滤波去噪、特征提取、SVM 分类、性能评价与结果可视化。" />
-<link rel="stylesheet" href="assets/css/style.css?v=5" />
+<link rel="stylesheet" href="assets/css/style.css?v=6" />
 </head>
 <body>
 <div class="app">
@@ -62,23 +62,24 @@
                 格式：<code>.csv</code> <code>.txt</code> <code>.tsv</code> <code>.json</code> <code>.edf</code>
                 ｜ 结构：行=采样点，列=通道（可含 <code>time</code> 与 <code>label</code> 列）
               </div>
-              <input type="file" id="fileInput" accept=".csv,.txt,.tsv,.dat,.json,.edf,.rec" hidden />
+              <input type="file" id="fileInput" accept=".csv,.txt,.tsv,.dat,.json,.edf" hidden />
             </div>
             <div class="fields" style="margin-top:14px">
               <div class="field">
-                <label>采样率 fs</label>
+                <label>采样率 fs（无时间列时使用）</label>
                 <div class="unit"><input type="number" id="fsInput" value="256" min="1" step="1" /><i>Hz</i></div>
               </div>
               <div class="field">
                 <label>幅值单位</label>
                 <select id="unitSelect">
-                  <option value="auto" selected>自动识别</option>
+                  <option value="auto" selected>按列名识别（未标注按 µV）</option>
                   <option value="uV">µV</option>
                   <option value="mV">mV</option>
                   <option value="V">V</option>
                 </select>
               </div>
             </div>
+            <p class="hint" style="margin:8px 0 0">严格读取：时间列优先用于计算采样率并检查等间隔；没有时间列时使用上方 fs。自动单位只读取通道名中的 V/mV/µV 标记，不根据幅值猜测；未标注时按 µV 处理。</p>
             <div class="row" style="margin-top:14px">
               <button class="btn soft" id="btnDemo">载入演示数据</button>
               <button class="btn ghost" id="btnExportData" disabled>导出当前数据 CSV</button>
@@ -297,7 +298,7 @@
         <div class="panel-head">
           <div>
             <h2><span class="num">04</span>SVM 分类模型</h2>
-            <p>SMO 求解支持向量机，分层 K 折交叉验证评估泛化能力</p>
+            <p>SMO 求解支持向量机，时间顺序分块交叉验证并剔除相邻窗口，降低时序泄漏</p>
           </div>
           <span class="tag mute" id="tagStep4">待运行</span>
         </div>
@@ -493,12 +494,12 @@
 
 <div id="toasts"></div>
 
-<script src="assets/js/core/dsp.js?v=5"></script>
-<script src="assets/js/core/io.js?v=5"></script>
-<script src="assets/js/core/features.js?v=5"></script>
-<script src="assets/js/core/svm.js?v=5"></script>
-<script src="assets/js/core/metrics.js?v=5"></script>
-<script src="assets/js/ui/charts.js?v=5"></script>
-<script src="assets/js/ui/app.js?v=5"></script>
+<script src="assets/js/core/dsp.js?v=6"></script>
+<script src="assets/js/core/io.js?v=6"></script>
+<script src="assets/js/core/features.js?v=6"></script>
+<script src="assets/js/core/svm.js?v=6"></script>
+<script src="assets/js/core/metrics.js?v=6"></script>
+<script src="assets/js/ui/charts.js?v=6"></script>
+<script src="assets/js/ui/app.js?v=6"></script>
 </body>
 </html>

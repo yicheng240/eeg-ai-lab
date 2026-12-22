@@ -18,8 +18,12 @@
    * @param {number} overlap 重叠比例 0~0.9
    */
   function makeEpochs(nSamples, fs, winSec, overlap) {
+    if (!Number.isSafeInteger(nSamples) || nSamples < 16) throw new Error('有效采样点不足（至少 16 点）');
+    if (!Number.isFinite(fs) || fs <= 0) throw new Error('采样率无效');
+    if (!Number.isFinite(winSec) || winSec <= 0) throw new Error('时间窗长度必须大于 0');
+    if (!Number.isFinite(overlap) || overlap < 0 || overlap >= 1) throw new Error('重叠率必须在 [0, 1) 范围内');
     const win = Math.max(16, Math.round(winSec * fs));
-    const step = Math.max(1, Math.round(win * (1 - (overlap || 0))));
+    const step = Math.max(1, Math.round(win * (1 - overlap)));
     const list = [];
     for (let start = 0; start + win <= nSamples; start += step) {
       list.push({ start: start, end: start + win });
@@ -81,8 +85,19 @@
    * @param {object} opts {winSec, overlap, scope:'mean'|'all'}
    */
   function extract(ds, chanIdx, opts) {
+    opts = opts || {};
+    if (!ds || !ds.channels || !ds.meta) throw new Error('数据集结构不完整');
     const fs = ds.fs;
+    if (!Number.isFinite(fs) || fs / 2 <= 45) throw new Error('当前特征定义需要采样率大于 90 Hz（γ 频带上限为 45 Hz）');
+    if (!Array.isArray(chanIdx) || !chanIdx.length) throw new Error('至少选择一个有效 EEG 通道');
+    chanIdx.forEach(function (ci) {
+      if (!Number.isInteger(ci) || ci < 0 || ci >= ds.channels.length) throw new Error('通道索引无效：' + ci);
+      const ch = ds.channels[ci];
+      if (!ch.data || ch.data.length !== ds.meta.samples) throw new Error('通道「' + ch.name + '」长度与数据集采样点数不一致');
+      for (let i = 0; i < ch.data.length; i++) if (!Number.isFinite(ch.data[i])) throw new Error('通道「' + ch.name + '」第 ' + (i + 1) + ' 点不是有限数值');
+    });
     const scope = opts.scope || 'mean';
+    if (scope !== 'mean' && scope !== 'all') throw new Error('未知特征组织方式：' + scope);
     const ep = makeEpochs(ds.meta.samples, fs, opts.winSec || 2, opts.overlap || 0);
     const nEpoch = ep.list.length;
     if (!nEpoch) throw new Error('窗长超过数据总时长，请减小窗长');
@@ -107,7 +122,7 @@
         if (scope === 'all') {
           if (!names) names = [];
           vec.push.apply(vec, f.values);
-          names.push.apply(names, f.names);
+          if (e === 0) names.push.apply(names, f.names);
         } else {
           // 通道平均模式：按特征名聚合
           f.values.forEach(function (val, i) {
@@ -128,6 +143,7 @@
     // epoch 标签（多数表决）
     let labels = null;
     if (ds.labels) {
+      if (ds.labels.length !== ds.meta.samples) throw new Error('标签长度与 EEG 采样点数不一致');
       labels = new Int32Array(nEpoch);
       for (let e = 0; e < nEpoch; e++) {
         const seg = ep.list[e];
